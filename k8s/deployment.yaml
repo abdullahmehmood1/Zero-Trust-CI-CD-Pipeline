@@ -1,0 +1,84 @@
+# OPTIONAL alternative deployment target (e.g. local Minikube practice,
+# or a future migration to EKS). Not used by the default EC2/SSM pipeline,
+# but included so you can demo Kubernetes-native zero-trust controls too.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zero-trust-app
+  labels:
+    app: zero-trust-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: zero-trust-app
+  template:
+    metadata:
+      labels:
+        app: zero-trust-app
+    spec:
+      automountServiceAccountToken: false # no pod ever gets a k8s API token by default
+      containers:
+        - name: zero-trust-app
+          image: ghcr.io/YOUR_GITHUB_USERNAME/zero-trust-cicd:latest
+          ports:
+            - containerPort: 8080
+          securityContext:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "50m"
+              memory: "64Mi"
+            limits:
+              cpu: "200m"
+              memory: "128Mi"
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 8080
+            initialDelaySeconds: 3
+            periodSeconds: 5
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zero-trust-app-svc
+spec:
+  selector:
+    app: zero-trust-app
+  ports:
+    - port: 80
+      targetPort: 8080
+  type: ClusterIP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: zero-trust-app-netpol
+spec:
+  podSelector:
+    matchLabels:
+      app: zero-trust-app
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector: {} # only allow traffic from other pods in-namespace
+      ports:
+        - port: 8080
+  egress:
+    - to: [] # deny-all egress by default; add explicit rules as needed
+      ports:
+        - port: 53
+          protocol: UDP # allow DNS resolution only
